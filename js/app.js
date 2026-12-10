@@ -169,7 +169,14 @@
     }
 
     const raw = String(rawChannel || '').trim();
-    if (!raw) return { resolved: null, wasInferred: false };
+    if (!raw) {
+      // Fallback: if Marketing Channel is blank, check Lead Source
+      const lsFallback = String(leadSource || '').toLowerCase();
+      if (lsFallback.includes('verve experience')) {
+        return { resolved: brandChannels.concepts['WEB'], wasInferred: true };
+      }
+      return { resolved: null, wasInferred: false };
+    }
 
     const exact = findExactChannel(raw, brandChannels.list);
     if (exact) return { resolved: exact, wasInferred: false };
@@ -920,8 +927,8 @@
         const sessionNoVal = obj['Session No'] || '';
         obj['Location'] = resolveLocation(obj['Location'], sessionNoVal);
 
-        // Detect brand from location if not already present
-        if (!obj['Brand']) obj['Brand'] = detectBrandFromLocation(obj['Location']);
+        // Always detect brand from location (location is the defining factor)
+        obj['Brand'] = detectBrandFromLocation(obj['Location']) || obj['Brand'] || '';
 
         // Normalise Marketing Channel to the official label for this
         // brand — same identification logic as the Invoice Portal, so a
@@ -1006,7 +1013,7 @@
       if (obj['Ranking']) obj['Ranking'] = normalizeRanking(obj['Ranking']);
       const sessionNoVal = obj['Session No'] || '';
       obj['Location'] = resolveLocation(obj['Location'], sessionNoVal);
-      if (!obj['Brand']) obj['Brand'] = detectBrandFromLocation(obj['Location']);
+      obj['Brand'] = detectBrandFromLocation(obj['Location']) || obj['Brand'] || '';
 
       {
         const channelMatch = resolveMarketingChannel(obj['Marketing Channel'], obj['Session Type'], obj['Lead Source'], obj['Brand']);
