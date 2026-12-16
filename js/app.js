@@ -70,6 +70,7 @@
     '120': 'Verve Intimate - South Melbourne',
     '121': 'Verve Intimate - Surry Hills',
     '122': 'Verve Intimate - Fortitude Valley',
+    '123': 'Verve Intimate - Auckland',
   };
 
   function resolveLocation(rawLocation, sessionNo) {
@@ -92,6 +93,16 @@
     if (loc.includes('intimate')) return 'Intimate';
     if (loc.includes('portrait')) return 'Family';
     return '';
+  }
+
+  // ── Region detection (AU vs NZ) ─────────────────────────────────────
+  // NZ is a separate entity using location code 123 (Auckland). It uses
+  // Intimate channels but has its own rate table (4 tiers, NZD) and its
+  // own public holidays.
+  function detectRegion(location) {
+    const loc = String(location || '').toLowerCase();
+    if (loc.includes('auckland')) return 'NZ';
+    return 'AU';
   }
 
   // ── Marketing Channel identification (ported from the Invoice Portal,
@@ -201,6 +212,7 @@
     'verve intimate - south melbourne': 'VIC',
     'verve intimate - surry hills': 'NSW',
     'verve intimate - fortitude valley': 'QLD',
+    'verve intimate - auckland': 'AKL',
   };
   function stateForLocation(location) {
     const key = String(location || '').trim().toLowerCase();
@@ -316,9 +328,100 @@
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
   const _holidayCache = {};
+
+  // NZ Matariki dates are set by the NZ government and don't follow a
+  // simple formula — lookup table for known/gazetted dates.
+  const NZ_MATARIKI = {
+    2024: new Date(Date.UTC(2024, 5, 28)),  // 28 Jun 2024
+    2025: new Date(Date.UTC(2025, 5, 20)),  // 20 Jun 2025
+    2026: new Date(Date.UTC(2026, 6, 10)),  // 10 Jul 2026
+    2027: new Date(Date.UTC(2027, 5, 25)),  // 25 Jun 2027
+    2028: new Date(Date.UTC(2028, 6, 14)),  // 14 Jul 2028
+    2029: new Date(Date.UTC(2029, 6, 6)),   // 6 Jul 2029
+    2030: new Date(Date.UTC(2030, 5, 21)),  // 21 Jun 2030
+    2031: new Date(Date.UTC(2031, 6, 11)),  // 11 Jul 2031
+    2032: new Date(Date.UTC(2032, 6, 2)),   // 2 Jul 2032
+  };
+
+  // Auckland Anniversary: closest Monday to 29 January
+  function aucklandAnniversaryUTC(year) {
+    const jan29 = new Date(Date.UTC(year, 0, 29));
+    const dow = jan29.getUTCDay(); // 0=Sun..6=Sat
+    // Find the closest Monday (day 1)
+    // Mon=1 → 0, Tue=2 → -1, Wed=3 → -2, Thu=4 → -3, Fri=5 → 3, Sat=6 → 2, Sun=0 → 1
+    const offsets = { 0: 1, 1: 0, 2: -1, 3: -2, 4: -3, 5: 3, 6: 2 };
+    return addDaysUTC(jan29, offsets[dow]);
+  }
+
+  // NZ observed fixed holiday: if falls on Sat → Mon, Sun → Mon,
+  // but NZ has "Mondayisation" — if the holiday falls on a weekend
+  // AND is not already on a working day, the following Monday (or
+  // Tuesday if Monday is also a holiday) becomes the observed day.
+  function observedFixedNZ(year, month1to12, day) {
+    const d = new Date(Date.UTC(year, month1to12 - 1, day));
+    const dow = d.getUTCDay();
+    if (dow === 6) return addDaysUTC(d, 2); // Saturday -> Monday
+    if (dow === 0) return addDaysUTC(d, 1); // Sunday -> Monday
+    return d;
+  }
+
+  // NZ New Year's Day + Day After: special Mondayisation where if
+  // Jan 1 is Sat, observed Mon; if Jan 1 is Sun, observed Mon and
+  // Jan 2 observed Tue; if Jan 1 is Fri, Jan 2 Sat → Mon; etc.
+  function nzNewYearDaysUTC(year) {
+    const jan1 = new Date(Date.UTC(year, 0, 1));
+    const dow1 = jan1.getUTCDay();
+    let ny, dayAfter;
+    if (dow1 === 6) {
+      // Jan 1 Sat → observed Mon Jan 3; Jan 2 Sun → observed Tue Jan 4
+      ny = new Date(Date.UTC(year, 0, 3));
+      dayAfter = new Date(Date.UTC(year, 0, 4));
+    } else if (dow1 === 0) {
+      // Jan 1 Sun → observed Mon Jan 2; Jan 2 Mon → stays Jan 2 but observed Tue Jan 3
+      ny = new Date(Date.UTC(year, 0, 2));
+      dayAfter = new Date(Date.UTC(year, 0, 3));
+    } else if (dow1 === 5) {
+      // Jan 1 Fri; Jan 2 Sat → observed Mon Jan 4
+      ny = jan1;
+      dayAfter = new Date(Date.UTC(year, 0, 4));
+    } else {
+      ny = jan1;
+      dayAfter = new Date(Date.UTC(year, 0, 2));
+    }
+    return [
+      { date: ny, name: "New Year's Day" },
+      { date: dayAfter, name: 'Day After New Year' },
+    ];
+  }
+
   function getPublicHolidays(year, state) {
     const cacheKey = `${year}_${state}`;
     if (_holidayCache[cacheKey]) return _holidayCache[cacheKey];
+
+    // ── NZ (Auckland) ──────────────────────────────────────────────
+    if (state === 'AKL') {
+      const easter = easterSundayUTC(year);
+      const list = [
+        ...nzNewYearDaysUTC(year),
+        { date: observedFixedNZ(year, 2, 6), name: 'Waitangi Day' },
+        { date: addDaysUTC(easter, -2), name: 'Good Friday' },
+        { date: addDaysUTC(easter, 1), name: 'Easter Monday' },
+        { date: observedFixedNZ(year, 4, 25), name: 'Anzac Day' },
+        { date: nthWeekdayOfMonthUTC(year, 6, 1, 1), name: "King's Birthday (NZ)" },
+        { date: nthWeekdayOfMonthUTC(year, 10, 1, 4), name: 'Labour Day (NZ)' },
+        { date: new Date(Date.UTC(year, 11, 25)), name: 'Christmas Day' },
+        { date: new Date(Date.UTC(year, 11, 26)), name: 'Boxing Day' },
+        { date: aucklandAnniversaryUTC(year), name: 'Auckland Anniversary' },
+      ];
+      // Matariki — add if we have the gazetted date for this year
+      if (NZ_MATARIKI[year]) {
+        list.push({ date: NZ_MATARIKI[year], name: 'Matariki' });
+      }
+      _holidayCache[cacheKey] = list;
+      return list;
+    }
+
+    // ── Australia (NSW / VIC / QLD) ────────────────────────────────
     const easter = easterSundayUTC(year);
     const list = [
       { date: observedFixedUTC(year, 1, 1), name: "New Year's Day" },
@@ -386,7 +489,8 @@
   // ── Ranking normalisation ─────────────────────────────────────────
   const RANKING_ALIASES = { 'elevate': 'Elite' };
 
-  const PRICE_TABLE = {
+  // AU rates (AUD) — 6 tiers
+  const PRICE_TABLE_AU = {
     'Platinum': { wd: 250, we: 300 },
     'Crystal':  { wd: 225, we: 275 },
     'Elite':    { wd: 200, we: 250 },
@@ -394,6 +498,20 @@
     'Silver':   { wd: 150, we: 200 },
     'Bronze':   { wd: 125, we: 175 },
   };
+  // NZ rates (NZD) — 4 tiers only (no Platinum or Crystal)
+  const PRICE_TABLE_NZ = {
+    'Elite':    { wd: 200, we: 250 },
+    'Gold':     { wd: 175, we: 225 },
+    'Silver':   { wd: 150, we: 200 },
+    'Bronze':   { wd: 125, we: 175 },
+  };
+  // Backward-compatible alias — most of the codebase uses PRICE_TABLE
+  const PRICE_TABLE = PRICE_TABLE_AU;
+
+  function getPriceTable(location) {
+    return detectRegion(location) === 'NZ' ? PRICE_TABLE_NZ : PRICE_TABLE_AU;
+  }
+
   const NOSHOW_FLAT = { wd: 62.50, we: 87.50 };
 
   // Multiplier types — only for Family brand
@@ -461,21 +579,33 @@
   const DATE_COLUMNS = new Set(['session date', 'appointment date', 'inv date', 'invoice date', 'apptmt date']);
   const LS_KEY = 'verve-portal-contacts';
   const ELEVATE_URL_KEY = 'verve-portal-elevate-url';
+  const ELEVATE_NZ_URL_KEY = 'verve-portal-elevate-nz-url';
 
   const $ = s => document.querySelector(s);
   const $$ = s => document.querySelectorAll(s);
   const norm = s => (s || '').toString().trim().toLowerCase();
 
   // ── Elevate rankings integration ──────────────────────────────────
+  // AU Elevate
   let elevateRankings = null;  // { rankings: { name: { family, intimate } }, periodLabel }
   let elevateConnected = false;
   let elevatePeriodsList = [];  // [{ periodNumber, label }, ...] newest first
+  // NZ Elevate (separate portal at /nz/)
+  let elevateNZRankings = null;
+  let elevateNZConnected = false;
+  let elevateNZPeriodsList = [];
 
   function loadElevateUrl() {
     return localStorage.getItem(ELEVATE_URL_KEY) || '';
   }
   function saveElevateUrl(url) {
     localStorage.setItem(ELEVATE_URL_KEY, url.replace(/\/+$/, ''));
+  }
+  function loadElevateNZUrl() {
+    return localStorage.getItem(ELEVATE_NZ_URL_KEY) || '';
+  }
+  function saveElevateNZUrl(url) {
+    localStorage.setItem(ELEVATE_NZ_URL_KEY, url.replace(/\/+$/, ''));
   }
 
   async function fetchElevateRankings(baseUrl, periodNumber) {
@@ -584,11 +714,20 @@
 
   function updateElevateStatus() {
     const statusEl = $('#elevateStatus');
+    const parts = [];
     if (elevateConnected && elevateRankings) {
       const count = Object.keys(elevateRankings.rankings || {}).length;
       const periodPart = shortPeriodLabel(elevateRankings.periodLabel);
-      statusEl.textContent = periodPart ? `Connected (${count}) · ${periodPart}` : `Connected (${count})`;
-      statusEl.title = elevateRankings.periodLabel || '';
+      parts.push(`AU: ${count}${periodPart ? ' · ' + periodPart : ''}`);
+    }
+    if (elevateNZConnected && elevateNZRankings) {
+      const count = Object.keys(elevateNZRankings.rankings || {}).length;
+      const periodPart = shortPeriodLabel(elevateNZRankings.periodLabel);
+      parts.push(`NZ: ${count}${periodPart ? ' · ' + periodPart : ''}`);
+    }
+    if (parts.length > 0) {
+      statusEl.textContent = `Connected (${parts.join(' | ')})`;
+      statusEl.title = [elevateRankings?.periodLabel, elevateNZRankings?.periodLabel].filter(Boolean).join(' / ');
       statusEl.classList.add('connected');
     } else {
       statusEl.textContent = 'Not connected';
@@ -597,7 +736,94 @@
     }
   }
 
-  function lookupElevateRanking(contractorName, brand) {
+  // NZ Elevate test connection
+  async function testElevateNZConnection() {
+    const urlInput = $('#elevateNZUrl');
+    const result = $('#elevateNZTestResult');
+    const btn = $('#btnTestElevateNZ');
+    const url = urlInput.value.trim();
+    if (!url) { result.textContent = 'Enter a URL first'; result.className = 'elevate-test-result error'; return; }
+
+    btn.disabled = true; btn.textContent = 'Testing…';
+    result.textContent = ''; result.className = 'elevate-test-result';
+
+    try {
+      elevateNZPeriodsList = await fetchElevatePeriodsList(url);
+      const data = await fetchElevateRankings(url);
+      const count = Object.keys(data.rankings || {}).length;
+      saveElevateNZUrl(url);
+      elevateNZRankings = data;
+      elevateNZConnected = true;
+      populateNZPeriodDropdown(elevateNZPeriodsList, data.periodNumber);
+      result.textContent = `Connected — ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel || 'latest period'}`;
+      result.className = 'elevate-test-result success';
+      updateElevateStatus();
+    } catch (err) {
+      elevateNZConnected = false;
+      result.textContent = `Failed: ${err.message}`;
+      result.className = 'elevate-test-result error';
+      updateElevateStatus();
+    } finally {
+      btn.disabled = false; btn.textContent = 'Test Connection';
+    }
+  }
+
+  function populateNZPeriodDropdown(periods, selectedPeriodNumber) {
+    const select = $('#elevateNZPeriod');
+    select.innerHTML = '';
+    if (!periods.length) {
+      select.innerHTML = '<option value="">No periods available</option>';
+      select.disabled = true;
+      return;
+    }
+    for (const p of periods) {
+      const opt = document.createElement('option');
+      opt.value = p.periodNumber;
+      opt.textContent = p.label;
+      select.appendChild(opt);
+    }
+    select.disabled = false;
+    if (selectedPeriodNumber) select.value = String(selectedPeriodNumber);
+  }
+
+  async function onNZPeriodChange() {
+    const select = $('#elevateNZPeriod');
+    const periodNumber = select.value;
+    const url = loadElevateNZUrl();
+    if (!url || !periodNumber) return;
+
+    const result = $('#elevateNZTestResult');
+    result.textContent = 'Loading period…';
+    result.className = 'elevate-test-result';
+
+    try {
+      const data = await fetchElevateRankings(url, periodNumber);
+      const count = Object.keys(data.rankings || {}).length;
+      elevateNZRankings = data;
+      elevateNZConnected = true;
+      result.textContent = `Using ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel}`;
+      result.className = 'elevate-test-result success';
+      updateElevateStatus();
+    } catch (err) {
+      result.textContent = `Failed to load period: ${err.message}`;
+      result.className = 'elevate-test-result error';
+    }
+  }
+
+  function lookupElevateRanking(contractorName, brand, location) {
+    const region = detectRegion(location);
+
+    // NZ contractors → check NZ Elevate rankings first
+    if (region === 'NZ') {
+      if (!elevateNZRankings || !elevateNZRankings.rankings) return null;
+      const key = norm(contractorName);
+      const entry = elevateNZRankings.rankings[key];
+      if (!entry) return null;
+      // NZ Elevate stores rankings under intimate (since NZ uses Intimate brand)
+      return entry.intimate || entry.family || null;
+    }
+
+    // AU contractors → use AU Elevate rankings
     if (!elevateRankings || !elevateRankings.rankings) return null;
     const key = norm(contractorName);
     const entry = elevateRankings.rankings[key];
@@ -610,9 +836,11 @@
   }
 
   function initElevateUI() {
-    // Load saved URL
+    // Load saved URLs
     const savedUrl = loadElevateUrl();
     if (savedUrl) $('#elevateUrl').value = savedUrl;
+    const savedNZUrl = loadElevateNZUrl();
+    if (savedNZUrl) $('#elevateNZUrl').value = savedNZUrl;
 
     // Toggle panel
     $('#elevateToggle').addEventListener('click', () => {
@@ -622,13 +850,15 @@
       chevron.classList.toggle('open');
     });
 
-    // Test button
+    // Test buttons
     $('#btnTestElevate').addEventListener('click', testElevateConnection);
+    $('#btnTestElevateNZ').addEventListener('click', testElevateNZConnection);
 
-    // Period dropdown change
+    // Period dropdown changes
     $('#elevatePeriod').addEventListener('change', onPeriodChange);
+    $('#elevateNZPeriod').addEventListener('change', onNZPeriodChange);
 
-    // Auto-connect if we have a saved URL
+    // Auto-connect AU if we have a saved URL
     if (savedUrl) {
       Promise.all([
         fetchElevateRankings(savedUrl),
@@ -638,6 +868,20 @@
         elevateConnected = true;
         elevatePeriodsList = periods;
         populatePeriodDropdown(periods, data.periodNumber);
+        updateElevateStatus();
+      }).catch(() => {});
+    }
+
+    // Auto-connect NZ if we have a saved URL
+    if (savedNZUrl) {
+      Promise.all([
+        fetchElevateRankings(savedNZUrl),
+        fetchElevatePeriodsList(savedNZUrl),
+      ]).then(([data, periods]) => {
+        elevateNZRankings = data;
+        elevateNZConnected = true;
+        elevateNZPeriodsList = periods;
+        populateNZPeriodDropdown(periods, data.periodNumber);
         updateElevateStatus();
       }).catch(() => {});
     }
@@ -1081,9 +1325,10 @@
     // ×1.5 uplift, where it applies) against the *correct* day — a wrong
     // flag almost always means the rate itself was priced off the wrong
     // weekday/weekend tier.
-    if (weekendInfo.hasDate && weekendInfo.flagMismatch && ranking && PRICE_TABLE[ranking]) {
+    const priceTable = getPriceTable(obj['Location']);
+    if (weekendInfo.hasDate && weekendInfo.flagMismatch && ranking && priceTable[ranking]) {
       const isSpecial = !isDesigner && isUpliftSessionType(sessionType) && brand === 'family';
-      let expectedRate = isWeekend ? PRICE_TABLE[ranking].we : PRICE_TABLE[ranking].wd;
+      let expectedRate = isWeekend ? priceTable[ranking].we : priceTable[ranking].wd;
       if (isSpecial) expectedRate = expectedRate * UPLIFT_FACTOR;
       if (!isNaN(rate) && rate > 0 && Math.abs(rate - expectedRate) > 0.01) {
         const reason = weekendInfo.holidayName
@@ -1110,8 +1355,8 @@
     // Change #4: ×1.5 uplift for Family 10+/Newborn — covers the case
     // where the weekend flag was already correct, but Finance still
     // forgot the uplift multiplier (independent of the check above).
-    if (!isDesigner && ranking && PRICE_TABLE[ranking] && isUpliftSessionType(sessionType) && brand === 'family') {
-      const baseRate = isWeekend ? PRICE_TABLE[ranking].we : PRICE_TABLE[ranking].wd;
+    if (!isDesigner && ranking && priceTable[ranking] && isUpliftSessionType(sessionType) && brand === 'family') {
+      const baseRate = isWeekend ? priceTable[ranking].we : priceTable[ranking].wd;
       const expectedRate = baseRate * UPLIFT_FACTOR;
       const currentRate = parseFloat(obj['Rate']); // may already reflect the correction above
       if (!isNaN(currentRate) && currentRate > 0 && Math.abs(currentRate - expectedRate) > 0.01 && currentRate < expectedRate) {
@@ -1382,7 +1627,7 @@
       // If connected to Elevate, fetch fresh rankings and override
       // whatever Finance put in the Ranking column.
       state.rankingOverrides = [];
-      if (elevateConnected && elevateRankings) {
+      if ((elevateConnected && elevateRankings) || (elevateNZConnected && elevateNZRankings)) {
         const allSections = ['photoEligible', 'photoNoShow', 'designEligible', 'designNoShow'];
         for (const section of allSections) {
           const isNoShow = section.includes('NoShow');
@@ -1390,15 +1635,22 @@
           for (const row of state.parsedData[section]) {
             const name = getNameFromRow(row);
             const brand = (row['Brand'] || '').toString().trim();
+            const location = (row['Location'] || '').toString().trim();
             const oldRank = row['Ranking'] || '';
-            const elevateRank = lookupElevateRanking(name, brand);
+            const elevateRank = lookupElevateRanking(name, brand, location);
 
             if (elevateRank) {
-              // Elevate has this contractor — use its ranking
-              if (oldRank && oldRank !== elevateRank) {
-                state.rankingOverrides.push({ name, brand, old: oldRank, new: elevateRank, type: 'override' });
+              // NZ only has 4 tiers — cap at Elite if someone gets Crystal/Platinum
+              const region = detectRegion(location);
+              let finalRank = elevateRank;
+              if (region === 'NZ' && (finalRank === 'Crystal' || finalRank === 'Platinum')) {
+                finalRank = 'Elite';
               }
-              row['Ranking'] = elevateRank;
+              // Elevate has this contractor — use its ranking
+              if (oldRank && oldRank !== finalRank) {
+                state.rankingOverrides.push({ name, brand, old: oldRank, new: finalRank, type: 'override' });
+              }
+              row['Ranking'] = finalRank;
             } else {
               // Not found in Elevate — default to Bronze
               if (oldRank !== 'Bronze') {
@@ -1414,8 +1666,9 @@
               const isWeekend = effectiveWeekendInfo(row).effectiveWeekend;
               const sessionType = (row['Session Type'] || '').toString().trim().toLowerCase();
               const brandLower = (brand || '').toLowerCase();
-              if (ranking && PRICE_TABLE[ranking]) {
-                let expectedRate = isWeekend ? PRICE_TABLE[ranking].we : PRICE_TABLE[ranking].wd;
+              const rowPriceTable = getPriceTable(row['Location']);
+              if (ranking && rowPriceTable[ranking]) {
+                let expectedRate = isWeekend ? rowPriceTable[ranking].we : rowPriceTable[ranking].wd;
                 if (!isDesigner && isUpliftSessionType(sessionType) && brandLower === 'family') {
                   expectedRate = expectedRate * UPLIFT_FACTOR;
                 }
