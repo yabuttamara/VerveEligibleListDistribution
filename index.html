@@ -92,9 +92,10 @@
           <span class="elevate-chevron" id="elevateChevron">▸</span>
         </div>
         <div class="elevate-body hidden" id="elevateBody">
-          <p class="elevate-help">Connect to your Elevate site to auto-populate rankings. Rankings will override whatever Finance put in the file.</p>
+          <p class="elevate-help">Connect to your Elevate site(s) to auto-populate rankings. Rankings will override whatever Finance put in the file.</p>
+          <h4 class="elevate-region-label">AU Elevate</h4>
           <div class="config-row">
-            <label for="elevateUrl">Elevate Site URL</label>
+            <label for="elevateUrl">AU Elevate Site URL</label>
             <input type="text" id="elevateUrl" placeholder="e.g. https://your-elevate-site.netlify.app">
           </div>
           <div class="config-row">
@@ -106,6 +107,21 @@
           <div class="elevate-actions">
             <button id="btnTestElevate" class="btn secondary small">Test Connection</button>
             <span id="elevateTestResult" class="elevate-test-result"></span>
+          </div>
+          <h4 class="elevate-region-label" style="margin-top: 1rem;">NZ Elevate</h4>
+          <div class="config-row">
+            <label for="elevateNZUrl">NZ Elevate Site URL</label>
+            <input type="text" id="elevateNZUrl" placeholder="e.g. https://verveelevate.netlify.app/nz">
+          </div>
+          <div class="config-row">
+            <label for="elevateNZPeriod">Period <span class="hint">(defaults to latest)</span></label>
+            <select id="elevateNZPeriod" disabled>
+              <option value="">Connect first to load periods…</option>
+            </select>
+          </div>
+          <div class="elevate-actions">
+            <button id="btnTestElevateNZ" class="btn secondary small">Test Connection</button>
+            <span id="elevateNZTestResult" class="elevate-test-result"></span>
           </div>
         </div>
       </div>
