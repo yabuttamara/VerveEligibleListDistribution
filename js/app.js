@@ -579,7 +579,6 @@
   const DATE_COLUMNS = new Set(['session date', 'appointment date', 'inv date', 'invoice date', 'apptmt date']);
   const LS_KEY = 'verve-portal-contacts';
   const ELEVATE_URL_KEY = 'verve-portal-elevate-url';
-  const ELEVATE_NZ_URL_KEY = 'verve-portal-elevate-nz-url';
 
   const $ = s => document.querySelector(s);
   const $$ = s => document.querySelectorAll(s);
@@ -590,10 +589,9 @@
   let elevateRankings = null;  // { rankings: { name: { family, intimate } }, periodLabel }
   let elevateConnected = false;
   let elevatePeriodsList = [];  // [{ periodNumber, label }, ...] newest first
-  // NZ Elevate (separate portal at /nz/)
+  // NZ Elevate (same base URL, region=nz query param)
   let elevateNZRankings = null;
   let elevateNZConnected = false;
-  let elevateNZPeriodsList = [];
 
   function loadElevateUrl() {
     return localStorage.getItem(ELEVATE_URL_KEY) || '';
@@ -601,16 +599,14 @@
   function saveElevateUrl(url) {
     localStorage.setItem(ELEVATE_URL_KEY, url.replace(/\/+$/, ''));
   }
-  function loadElevateNZUrl() {
-    return localStorage.getItem(ELEVATE_NZ_URL_KEY) || '';
-  }
-  function saveElevateNZUrl(url) {
-    localStorage.setItem(ELEVATE_NZ_URL_KEY, url.replace(/\/+$/, ''));
-  }
 
-  async function fetchElevateRankings(baseUrl, periodNumber) {
+  async function fetchElevateRankings(baseUrl, periodNumber, region) {
     let url = baseUrl.replace(/\/+$/, '') + '/api/rankings';
-    if (periodNumber) url += `?period=${encodeURIComponent(periodNumber)}`;
+    const params = new URLSearchParams();
+    if (periodNumber) params.set('period', periodNumber);
+    if (region) params.set('region', region);
+    const qs = params.toString();
+    if (qs) url += '?' + qs;
     const resp = await fetch(url);
     if (!resp.ok) {
       const body = await resp.json().catch(() => ({}));
@@ -619,8 +615,10 @@
     return resp.json();
   }
 
-  async function fetchElevatePeriodsList(baseUrl) {
-    const url = baseUrl.replace(/\/+$/, '') + '/api/rankings?list=1';
+  async function fetchElevatePeriodsList(baseUrl, region) {
+    const params = new URLSearchParams({ list: '1' });
+    if (region) params.set('region', region);
+    const url = baseUrl.replace(/\/+$/, '') + '/api/rankings?' + params.toString();
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
@@ -656,19 +654,31 @@
     result.textContent = ''; result.className = 'elevate-test-result';
 
     try {
-      // Fetch the period list first so the dropdown shows options
+      // Fetch AU period list + latest rankings
       elevatePeriodsList = await fetchElevatePeriodsList(url);
-      const data = await fetchElevateRankings(url);  // latest, to confirm + get default period
+      const data = await fetchElevateRankings(url);
       const count = Object.keys(data.rankings || {}).length;
       saveElevateUrl(url);
       elevateRankings = data;
       elevateConnected = true;
       populatePeriodDropdown(elevatePeriodsList, data.periodNumber);
-      result.textContent = `Connected — ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel || 'latest period'}`;
+
+      // Also fetch NZ rankings from same base URL (region=nz)
+      let nzNote = '';
+      try {
+        const nzData = await fetchElevateRankings(url, null, 'nz');
+        const nzCount = Object.keys(nzData.rankings || {}).length;
+        elevateNZRankings = nzData;
+        elevateNZConnected = true;
+        nzNote = ` · NZ: ${nzCount}`;
+      } catch { elevateNZConnected = false; }
+
+      result.textContent = `Connected — AU: ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel || 'latest period'}${nzNote}`;
       result.className = 'elevate-test-result success';
       updateElevateStatus();
     } catch (err) {
       elevateConnected = false;
+      elevateNZConnected = false;
       result.textContent = `Failed: ${err.message}`;
       result.className = 'elevate-test-result error';
       updateElevateStatus();
@@ -692,7 +702,18 @@
       const count = Object.keys(data.rankings || {}).length;
       elevateRankings = data;
       elevateConnected = true;
-      result.textContent = `Using ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel}`;
+
+      // Also refresh NZ for the same period
+      let nzNote = '';
+      try {
+        const nzData = await fetchElevateRankings(url, periodNumber, 'nz');
+        const nzCount = Object.keys(nzData.rankings || {}).length;
+        elevateNZRankings = nzData;
+        elevateNZConnected = true;
+        nzNote = ` · NZ: ${nzCount}`;
+      } catch { /* NZ may not have this period yet */ }
+
+      result.textContent = `Using AU: ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel}${nzNote}`;
       result.className = 'elevate-test-result success';
       updateElevateStatus();
     } catch (err) {
@@ -736,80 +757,6 @@
     }
   }
 
-  // NZ Elevate test connection
-  async function testElevateNZConnection() {
-    const urlInput = $('#elevateNZUrl');
-    const result = $('#elevateNZTestResult');
-    const btn = $('#btnTestElevateNZ');
-    const url = urlInput.value.trim();
-    if (!url) { result.textContent = 'Enter a URL first'; result.className = 'elevate-test-result error'; return; }
-
-    btn.disabled = true; btn.textContent = 'Testing…';
-    result.textContent = ''; result.className = 'elevate-test-result';
-
-    try {
-      elevateNZPeriodsList = await fetchElevatePeriodsList(url);
-      const data = await fetchElevateRankings(url);
-      const count = Object.keys(data.rankings || {}).length;
-      saveElevateNZUrl(url);
-      elevateNZRankings = data;
-      elevateNZConnected = true;
-      populateNZPeriodDropdown(elevateNZPeriodsList, data.periodNumber);
-      result.textContent = `Connected — ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel || 'latest period'}`;
-      result.className = 'elevate-test-result success';
-      updateElevateStatus();
-    } catch (err) {
-      elevateNZConnected = false;
-      result.textContent = `Failed: ${err.message}`;
-      result.className = 'elevate-test-result error';
-      updateElevateStatus();
-    } finally {
-      btn.disabled = false; btn.textContent = 'Test Connection';
-    }
-  }
-
-  function populateNZPeriodDropdown(periods, selectedPeriodNumber) {
-    const select = $('#elevateNZPeriod');
-    select.innerHTML = '';
-    if (!periods.length) {
-      select.innerHTML = '<option value="">No periods available</option>';
-      select.disabled = true;
-      return;
-    }
-    for (const p of periods) {
-      const opt = document.createElement('option');
-      opt.value = p.periodNumber;
-      opt.textContent = p.label;
-      select.appendChild(opt);
-    }
-    select.disabled = false;
-    if (selectedPeriodNumber) select.value = String(selectedPeriodNumber);
-  }
-
-  async function onNZPeriodChange() {
-    const select = $('#elevateNZPeriod');
-    const periodNumber = select.value;
-    const url = loadElevateNZUrl();
-    if (!url || !periodNumber) return;
-
-    const result = $('#elevateNZTestResult');
-    result.textContent = 'Loading period…';
-    result.className = 'elevate-test-result';
-
-    try {
-      const data = await fetchElevateRankings(url, periodNumber);
-      const count = Object.keys(data.rankings || {}).length;
-      elevateNZRankings = data;
-      elevateNZConnected = true;
-      result.textContent = `Using ${count} contractor${count !== 1 ? 's' : ''} from ${data.periodLabel}`;
-      result.className = 'elevate-test-result success';
-      updateElevateStatus();
-    } catch (err) {
-      result.textContent = `Failed to load period: ${err.message}`;
-      result.className = 'elevate-test-result error';
-    }
-  }
-
   function lookupElevateRanking(contractorName, brand, location) {
     const region = detectRegion(location);
 
@@ -836,11 +783,9 @@
   }
 
   function initElevateUI() {
-    // Load saved URLs
+    // Load saved URL
     const savedUrl = loadElevateUrl();
     if (savedUrl) $('#elevateUrl').value = savedUrl;
-    const savedNZUrl = loadElevateNZUrl();
-    if (savedNZUrl) $('#elevateNZUrl').value = savedNZUrl;
 
     // Toggle panel
     $('#elevateToggle').addEventListener('click', () => {
@@ -850,15 +795,13 @@
       chevron.classList.toggle('open');
     });
 
-    // Test buttons
+    // Test button
     $('#btnTestElevate').addEventListener('click', testElevateConnection);
-    $('#btnTestElevateNZ').addEventListener('click', testElevateNZConnection);
 
-    // Period dropdown changes
+    // Period dropdown change
     $('#elevatePeriod').addEventListener('change', onPeriodChange);
-    $('#elevateNZPeriod').addEventListener('change', onNZPeriodChange);
 
-    // Auto-connect AU if we have a saved URL
+    // Auto-connect if we have a saved URL (AU + NZ from same base URL)
     if (savedUrl) {
       Promise.all([
         fetchElevateRankings(savedUrl),
@@ -870,18 +813,11 @@
         populatePeriodDropdown(periods, data.periodNumber);
         updateElevateStatus();
       }).catch(() => {});
-    }
 
-    // Auto-connect NZ if we have a saved URL
-    if (savedNZUrl) {
-      Promise.all([
-        fetchElevateRankings(savedNZUrl),
-        fetchElevatePeriodsList(savedNZUrl),
-      ]).then(([data, periods]) => {
+      // Also auto-fetch NZ rankings
+      fetchElevateRankings(savedUrl, null, 'nz').then(data => {
         elevateNZRankings = data;
         elevateNZConnected = true;
-        elevateNZPeriodsList = periods;
-        populateNZPeriodDropdown(periods, data.periodNumber);
         updateElevateStatus();
       }).catch(() => {});
     }
