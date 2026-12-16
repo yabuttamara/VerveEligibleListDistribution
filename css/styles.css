@@ -483,6 +483,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 1.5rem 3rem; }
 .btn.small { padding: .45rem 1rem; font-size: .8rem; }
 .elevate-body .config-row { margin-bottom: 0; }
 .elevate-body .config-row input { font-size: .87rem; padding: .5rem .7rem; }
+.elevate-region-label { font-size: .82rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 .4rem; }
 
 /* Ranking override badges in preview */
 .ranking-badge { font-size: .7rem; padding: .12rem .5rem; border-radius: 980px; margin-left: .4rem; white-space: nowrap; font-weight: 600; }
